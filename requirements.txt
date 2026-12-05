@@ -1,0 +1,5 @@
+FastAPI
+pydantic>=2
+uvicorn
+gymnasium
+stable-baselines3
