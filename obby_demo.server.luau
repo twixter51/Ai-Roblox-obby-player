@@ -4,12 +4,54 @@ local RunService = game:GetService("RunService")
 
 local API_URL = "http://127.0.0.1:8000"
 local MODE = "ppo" -- "ppo", "rule", or "random"
-local EDGE_X, LANDING_X, FINISH_X = 8, 11, 15
-local COURSE_Y = 12
+local edgeX, landingX, finishX, goalEndX = 8, 11, 15, 27
+local origin = Vector3.new(0, 12, 0)
+local direction = Vector3.xAxis
+local markerWidth = 10
 local STEP_SECONDS = 0.1
 local MAX_STEPS = 60
 local WALK_SPEED, JUMP_SPEED, GRAVITY = 12, 50, 196.2
 local SUBSTEPS = 10
+
+local start = workspace:FindFirstChild("Start")
+local goal = workspace:FindFirstChild("Goal")
+local useCustomParts = start ~= nil or goal ~= nil
+if useCustomParts then
+    assert(start and start:IsA("Part") and start.Shape == Enum.PartType.Block
+        and goal and goal:IsA("Part") and goal.Shape == Enum.PartType.Block,
+        "Place two block Parts named Start and Goal directly in Workspace.")
+    assert(start.Anchored and goal.Anchored
+        and start.CFrame.Rotation == CFrame.identity and goal.CFrame.Rotation == CFrame.identity,
+        "Anchor Start and Goal and set both Orientations to (0, 0, 0).")
+
+    local offset = goal.Position - start.Position
+    local alongX = math.abs(offset.X) >= math.abs(offset.Z)
+    local axis = if alongX then Vector3.xAxis else Vector3.zAxis
+    direction = axis * (if offset:Dot(axis) >= 0 then 1 else -1)
+    local startLength = start.Size:Dot(axis)
+    local goalLength = goal.Size:Dot(axis)
+    local side = if alongX then Vector3.zAxis else Vector3.xAxis
+    local sideOffset = math.abs(offset:Dot(side))
+    local startTop = start.Position.Y + start.Size.Y / 2
+    local goalTop = goal.Position.Y + goal.Size.Y / 2
+    assert(math.abs(startTop - goalTop) < 0.01, "Start and Goal must have level tops.")
+    assert(sideOffset < goal.Size:Dot(side) / 2, "Line up Start and Goal along X or Z.")
+
+    local gap = offset:Dot(direction) - (startLength + goalLength) / 2
+    assert(gap > 0, "Leave a gap between Start and Goal.")
+    local spawnClearance = math.min(1, startLength / 2)
+    edgeX = math.min(8, startLength - spawnClearance)
+    landingX = edgeX + gap
+    finishX = landingX + math.min(4, goalLength / 2)
+    goalEndX = landingX + goalLength
+    markerWidth = math.min(start.Size:Dot(side), goal.Size:Dot(side) - 2 * sideOffset)
+    origin = Vector3.new(start.Position.X, startTop, start.Position.Z)
+        + direction * (startLength / 2 - edgeX)
+
+    if MODE == "ppo" and (math.abs(gap - 3) > 0.01 or edgeX < 8) then
+        warn("PPO trained with a 3-stud gap and 8 studs of runway. This layout may need retraining.")
+    end
+end
 
 local course = Instance.new("Folder")
 course.Name = "OneGapDemo"
@@ -20,13 +62,15 @@ local function platform(name, left, right, color)
     part.Name = name
     part.Anchored = true
     part.Size = Vector3.new(right - left, 1, 10)
-    part.Position = Vector3.new((left + right) / 2, COURSE_Y - 0.5, 0)
+    part.Position = origin + Vector3.new((left + right) / 2, -0.5, 0)
     part.Color = color
     part.Parent = course
 end
 
-platform("Start", -8, EDGE_X, Color3.fromRGB(63, 111, 167))
-platform("Landing", LANDING_X, 27, Color3.fromRGB(66, 152, 108))
+if not useCustomParts then
+    platform("Start", -8, edgeX, Color3.fromRGB(63, 111, 167))
+    platform("Landing", landingX, goalEndX, Color3.fromRGB(66, 152, 108))
+end
 
 local marker = Instance.new("Part")
 marker.Name = "FinishLine"
@@ -34,8 +78,10 @@ marker.Anchored = true
 marker.CanCollide = false
 marker.CanTouch = false
 marker.CanQuery = false
-marker.Size = Vector3.new(0.15, 0.04, 10)
-marker.Position = Vector3.new(FINISH_X, COURSE_Y + 0.02, 0)
+marker.Size = Vector3.new(0.15, 0.04, markerWidth)
+local finishPosition = origin + direction * finishX + Vector3.yAxis * 0.02
+marker.CFrame = CFrame.lookAt(finishPosition, finishPosition + direction)
+    * CFrame.Angles(0, math.pi / 2, 0)
 marker.Color = Color3.fromRGB(255, 236, 118)
 marker.Parent = course
 
@@ -46,11 +92,11 @@ npc.Name = "ObbyNPC"
 local humanoid = npc:WaitForChild("Humanoid")
 local root = npc:WaitForChild("HumanoidRootPart")
 root.Anchored = true
-local groundRootY = COURSE_Y + humanoid.HipHeight + root.Size.Y / 2
+local rootHeight = humanoid.HipHeight + root.Size.Y / 2
 local rootToPivot = root.CFrame:ToObjectSpace(npc:GetPivot())
 local function drawPosition(x, height)
-    local position = Vector3.new(x, groundRootY + height, 0)
-    npc:PivotTo(CFrame.lookAt(position, position + Vector3.xAxis) * rootToPivot)
+    local position = origin + direction * x + Vector3.yAxis * (rootHeight + height)
+    npc:PivotTo(CFrame.lookAt(position, position + direction) * rootToPivot)
 end
 
 local x, height, vx, vy = 0, 0, 0, 0
@@ -66,7 +112,7 @@ local function chooseAction()
     end
 
     local observation = {
-        distance_to_edge = EDGE_X - x,
+        distance_to_edge = edgeX - x,
         grounded = grounded,
     }
     local route = "/action"
@@ -96,7 +142,7 @@ local function advance(action)
     local dt = STEP_SECONDS / SUBSTEPS
     for _ = 1, SUBSTEPS do
         x += vx * dt
-        local onPlatform = x <= EDGE_X or x >= LANDING_X
+        local onPlatform = x <= edgeX or (x >= landingX and x <= goalEndX)
         if grounded and onPlatform then
             continue
         end
@@ -124,7 +170,7 @@ for step = 0, MAX_STEPS do
         outcome = "fell"
         break
     end
-    if x >= FINISH_X and grounded then
+    if x >= finishX and grounded then
         outcome = "finished in " .. step .. " steps"
         break
     end

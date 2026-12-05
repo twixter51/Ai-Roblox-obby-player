@@ -46,6 +46,10 @@ Start the local inference server from the project folder in PowerShell:
 
 Stop the playtest to reset. To compare controllers, change `MODE` at the top of the script to `"rule"` or `"random"` and click Play again. The random controller runs entirely inside Roblox and can also help check that the course appears.
 
+### Use your own platforms
+
+Put two anchored, unrotated block Parts named `Start` and `Goal` directly in Workspace. Align them along X or Z with level tops and a gap between them. The script will use their actual positions and sizes to place the NPC and finish marker. For the trained layout, use a 3-stud gap, a start at least 9 studs long, and a goal at least 8 studs long along the travel direction. The NPC spawns 8 studs before the edge when there is room. You can move the pair anywhere in the place. Different gap widths may need retraining.
+
 If Studio cannot reach the API, check that Uvicorn is running on port 8000. If Studio rejects the loopback address, try `http://localhost:8000` in `API_URL`. The default setup is for a local Studio playtest. A published game needs its own reachable API URL.
 
 ## Results
