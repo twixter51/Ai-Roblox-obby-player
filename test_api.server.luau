@@ -17,6 +17,7 @@ local policyResponse = HttpService:PostAsync(
         horizontal_speed = 0,
         vertical_speed = 0,
         grounded = true,
+        gap_width = 5,
     }),
     Enum.HttpContentType.ApplicationJson
 )

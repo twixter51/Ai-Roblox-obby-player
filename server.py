@@ -22,6 +22,7 @@ class PolicyObservation(Observation):
     height: float = Field(allow_inf_nan=False)
     horizontal_speed: float = Field(allow_inf_nan=False)
     vertical_speed: float = Field(allow_inf_nan=False)
+    gap_width: float = Field(ge=0, allow_inf_nan=False)
 
 
 class Rewarding(BaseModel):
@@ -51,6 +52,7 @@ def policy(observation: PolicyObservation) -> dict[str, Action]:
             observation.horizontal_speed,
             observation.vertical_speed,
             observation.grounded,
+            observation.gap_width,
         ],
         dtype=np.float32,
     )

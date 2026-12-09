@@ -1,76 +1,87 @@
 local HttpService = game:GetService("HttpService")
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-
 local API_URL = "http://127.0.0.1:8000"
 local MODE = "ppo" -- "ppo", "rule", or "random"
-local edgeX, landingX, finishX, goalEndX = 8, 11, 15, 27
-local origin = Vector3.new(0, 12, 0)
-local direction = Vector3.xAxis
-local markerWidth = 10
 local STEP_SECONDS = 0.1
-local MAX_STEPS = 60
-local WALK_SPEED, JUMP_SPEED, GRAVITY = 12, 50, 196.2
-local SUBSTEPS = 10
+local MAX_STEPS = 1000
 
-local start = workspace:FindFirstChild("Start")
-local goal = workspace:FindFirstChild("Goal")
-local useCustomParts = start ~= nil or goal ~= nil
-if useCustomParts then
-    assert(start and start:IsA("Part") and start.Shape == Enum.PartType.Block
-        and goal and goal:IsA("Part") and goal.Shape == Enum.PartType.Block,
-        "Place two block Parts named Start and Goal directly in Workspace.")
-    assert(start.Anchored and goal.Anchored
-        and start.CFrame.Rotation == CFrame.identity and goal.CFrame.Rotation == CFrame.identity,
-        "Anchor Start and Goal and set both Orientations to (0, 0, 0).")
+local start = workspace:WaitForChild("Start")
+local goal = workspace:WaitForChild("Goal")
 
-    local offset = goal.Position - start.Position
-    local alongX = math.abs(offset.X) >= math.abs(offset.Z)
-    local axis = if alongX then Vector3.xAxis else Vector3.zAxis
-    direction = axis * (if offset:Dot(axis) >= 0 then 1 else -1)
-    local startLength = start.Size:Dot(axis)
-    local goalLength = goal.Size:Dot(axis)
-    local side = if alongX then Vector3.zAxis else Vector3.xAxis
-    local sideOffset = math.abs(offset:Dot(side))
-    local startTop = start.Position.Y + start.Size.Y / 2
-    local goalTop = goal.Position.Y + goal.Size.Y / 2
-    assert(math.abs(startTop - goalTop) < 0.01, "Start and Goal must have level tops.")
-    assert(sideOffset < goal.Size:Dot(side) / 2, "Line up Start and Goal along X or Z.")
-
-    local gap = offset:Dot(direction) - (startLength + goalLength) / 2
-    assert(gap > 0, "Leave a gap between Start and Goal.")
-    local spawnClearance = math.min(1, startLength / 2)
-    edgeX = math.min(8, startLength - spawnClearance)
-    landingX = edgeX + gap
-    finishX = landingX + math.min(4, goalLength / 2)
-    goalEndX = landingX + goalLength
-    markerWidth = math.min(start.Size:Dot(side), goal.Size:Dot(side) - 2 * sideOffset)
-    origin = Vector3.new(start.Position.X, startTop, start.Position.Z)
-        + direction * (startLength / 2 - edgeX)
-
-    if MODE == "ppo" and (math.abs(gap - 3) > 0.01 or edgeX < 8) then
-        warn("PPO trained with a 3-stud gap and 8 studs of runway. This layout may need retraining.")
-    end
+local function isPlatform(part)
+	return part:IsA("Part") and part.Shape == Enum.PartType.Block and part.Anchored
+		and part.CanCollide and part.CFrame.Rotation == CFrame.identity
 end
+
+assert(isPlatform(start) and isPlatform(goal),
+	"Start and Goal must be anchored, collidable block Parts with zero rotation.")
+
+local offset = goal.Position - start.Position
+local alongX = math.abs(offset.X) >= math.abs(offset.Z)
+local axis = if alongX then Vector3.xAxis else Vector3.zAxis
+local side = if alongX then Vector3.zAxis else Vector3.xAxis
+local direction = axis * (if offset:Dot(axis) >= 0 then 1 else -1)
+local startLength = start.Size:Dot(axis)
+local goalLength = goal.Size:Dot(axis)
+local sideOffset = math.abs(offset:Dot(side))
+local startTop = start.Position.Y + start.Size.Y / 2
+local goalTop = goal.Position.Y + goal.Size.Y / 2
+assert(math.abs(startTop - goalTop) < 0.01, "Start and Goal must have level tops.")
+assert(sideOffset < goal.Size:Dot(side) / 2, "Line up Start and Goal along X or Z.")
+
+local edgeX = math.min(8, startLength - math.min(1, startLength / 2))
+local origin = Vector3.new(start.Position.X, startTop, start.Position.Z)
+	+ direction * (startLength / 2 - edgeX)
+local goalStartX = (goal.Position - origin):Dot(direction) - goalLength / 2
+assert(goalStartX > edgeX, "Place Goal beyond the end of Start.")
+local finishX = goalStartX + math.min(4, goalLength / 2)
+local markerWidth = math.min(start.Size:Dot(side), goal.Size:Dot(side) - 2 * sideOffset)
+
+local spans = {{first = goalStartX, last = goalStartX + goalLength}}
+local function addPlatforms(container)
+	for _, part in container:GetChildren() do
+		if part == start or part == goal or not isPlatform(part) then
+			continue
+		end
+		local relative = part.Position - origin
+		if math.abs(relative.Y + part.Size.Y / 2) >= 0.01
+			or math.abs(relative:Dot(side)) >= part.Size:Dot(side) / 2 then
+			continue
+		end
+		local center = relative:Dot(direction)
+		local halfLength = part.Size:Dot(axis) / 2
+		if center + halfLength > edgeX and center - halfLength < goalStartX then
+			table.insert(spans, {first = center - halfLength, last = center + halfLength})
+		end
+	end
+end
+addPlatforms(workspace)
+local platformFolder = workspace:FindFirstChild("ObbyPlatforms")
+if platformFolder then
+	addPlatforms(platformFolder)
+end
+table.sort(spans, function(a, b)
+	return a.first < b.first
+end)
+
+local gaps = {}
+local coveredUntil = edgeX
+for _, span in spans do
+	local width = span.first - coveredUntil
+	if width > 0.001 then
+		table.insert(gaps, {edge = coveredUntil, landing = span.first})
+		if MODE == "ppo" and (width < 1 or width > 5) then
+			warn(string.format("Gap %d is %.2f studs wide. PPO trained on gaps from 1 to 5 studs.", #gaps, width))
+		end
+	end
+	coveredUntil = math.max(coveredUntil, span.last)
+end
+print("Obby detected " .. #gaps .. " gaps")
 
 local course = Instance.new("Folder")
 course.Name = "OneGapDemo"
 course.Parent = workspace
 
-local function platform(name, left, right, color)
-    local part = Instance.new("Part")
-    part.Name = name
-    part.Anchored = true
-    part.Size = Vector3.new(right - left, 1, 10)
-    part.Position = origin + Vector3.new((left + right) / 2, -0.5, 0)
-    part.Color = color
-    part.Parent = course
-end
 
-if not useCustomParts then
-    platform("Start", -8, edgeX, Color3.fromRGB(63, 111, 167))
-    platform("Landing", landingX, goalEndX, Color3.fromRGB(66, 152, 108))
-end
 
 local marker = Instance.new("Part")
 marker.Name = "FinishLine"
@@ -81,22 +92,25 @@ marker.CanQuery = false
 marker.Size = Vector3.new(0.15, 0.04, markerWidth)
 local finishPosition = origin + direction * finishX + Vector3.yAxis * 0.02
 marker.CFrame = CFrame.lookAt(finishPosition, finishPosition + direction)
-    * CFrame.Angles(0, math.pi / 2, 0)
+	* CFrame.Angles(0, math.pi / 2, 0)
 marker.Color = Color3.fromRGB(255, 236, 118)
 marker.Parent = course
 
-local description = Instance.new("HumanoidDescription")
-local npc = Players:CreateHumanoidModelFromDescriptionAsync(description, Enum.HumanoidRigType.R15)
-description:Destroy()
-npc.Name = "ObbyNPC"
+
+local npc = game.Workspace:WaitForChild("npc"):Clone()
+
 local humanoid = npc:WaitForChild("Humanoid")
 local root = npc:WaitForChild("HumanoidRootPart")
-root.Anchored = true
+root.Anchored = false
+humanoid.WalkSpeed = 12
+humanoid.UseJumpPower = true
+humanoid.JumpPower = 50
 local rootHeight = humanoid.HipHeight + root.Size.Y / 2
 local rootToPivot = root.CFrame:ToObjectSpace(npc:GetPivot())
+
 local function drawPosition(x, height)
-    local position = origin + direction * x + Vector3.yAxis * (rootHeight + height)
-    npc:PivotTo(CFrame.lookAt(position, position + direction) * rootToPivot)
+	local position = origin + direction * x + Vector3.yAxis * (rootHeight + height)
+	npc:PivotTo(CFrame.lookAt(position, position + direction) * rootToPivot)
 end
 
 local x, height, vx, vy = 0, 0, 0, 0
@@ -106,90 +120,106 @@ npc.Parent = course
 
 local random = Random.new(42)
 local actions = {"stop", "walk", "jump"}
+local gapIndex = 1
 local function chooseAction()
-    if MODE == "random" then
-        return actions[random:NextInteger(1, #actions)]
-    end
+	if MODE == "random" then
+		return actions[random:NextInteger(1, #actions)]
+	end
 
-    local observation = {
-        distance_to_edge = edgeX - x,
-        grounded = grounded,
-    }
-    local route = "/action"
-    if MODE == "ppo" then
-        observation.height = height
-        observation.horizontal_speed = vx
-        observation.vertical_speed = vy
-        route = "/policy"
-    end
-    local response = HttpService:PostAsync(
-        API_URL .. route,
-        HttpService:JSONEncode(observation),
-        Enum.HttpContentType.ApplicationJson
-    )
-    return HttpService:JSONDecode(response).action
+	local nextEdge, gapWidth = finishX, 0
+	local gap = gaps[gapIndex]
+	if gap then
+		nextEdge, gapWidth = gap.edge, gap.landing - gap.edge
+	end
+	if MODE == "rule" and gapWidth == 0 then
+		return "walk"
+	end
+	local observation = {
+		distance_to_edge = nextEdge - x,
+		grounded = grounded,
+	}
+	local route = "/action"
+	if MODE == "ppo" then
+		observation.height = height
+		observation.horizontal_speed = vx
+		observation.vertical_speed = vy
+		observation.gap_width = gapWidth
+		route = "/policy"
+	end
+	local response = HttpService:PostAsync(
+		API_URL .. route,
+		HttpService:JSONEncode(observation),
+		Enum.HttpContentType.ApplicationJson
+	)
+	return HttpService:JSONDecode(response).action
+end
+local function apply_action(action)
+	if action == "stop" then
+		humanoid:MoveTo(root.Position)
+		return
+	end
+
+
+	humanoid:MoveTo(root.Position + direction * 4)
+
+	if action == "jump" and humanoid.FloorMaterial ~= Enum.Material.Air then
+		humanoid.Jump = true
+	end
 end
 
-local function advance(action)
-    local startX, startHeight = x, height
-    vx = if action == "stop" then 0 else WALK_SPEED
-    if action == "jump" and grounded then
-        vy = JUMP_SPEED
-        grounded = false
-    end
-
-    -- Match obby_env.py so each API decision advances the same amount of simulated time.
-    local dt = STEP_SECONDS / SUBSTEPS
-    for _ = 1, SUBSTEPS do
-        x += vx * dt
-        local onPlatform = x <= edgeX or (x >= landingX and x <= goalEndX)
-        if grounded and onPlatform then
-            continue
-        end
-        grounded = false
-        local previousHeight = height
-        height += vy * dt - 0.5 * GRAVITY * dt ^ 2
-        vy -= GRAVITY * dt
-        if previousHeight >= 0 and height <= 0 and onPlatform then
-            height, vy = 0, 0
-            grounded = true
-        end
-    end
-
-    local elapsed = 0
-    repeat
-        elapsed += RunService.Heartbeat:Wait()
-        local alpha = math.min(1, elapsed / STEP_SECONDS)
-        drawPosition(startX + (x - startX) * alpha, startHeight + (height - startHeight) * alpha)
-    until elapsed >= STEP_SECONDS
-end
+local reachedGoal = false
+goal.CanTouch = true
+local goalTouch = goal.Touched:Connect(function(hit)
+	if not reachedGoal and hit:IsDescendantOf(npc) then
+		reachedGoal = true
+		apply_action("stop")
+	end
+end)
 
 local outcome = "timed out"
 for step = 0, MAX_STEPS do
-    if height < -5 then
-        outcome = "fell"
-        break
-    end
-    if x >= finishX and grounded then
-        outcome = "finished in " .. step .. " steps"
-        break
-    end
-    if step == MAX_STEPS then
-        break
-    end
+	local displacement = root.Position - origin
+	local velocity = root.AssemblyLinearVelocity
+	x = displacement:Dot(direction)
+	height = displacement.Y - rootHeight
+	vx = velocity:Dot(direction)
+	vy = velocity.Y
+	grounded = humanoid.FloorMaterial ~= Enum.Material.Air
+	while grounded and gaps[gapIndex] and x >= gaps[gapIndex].landing do
+		gapIndex += 1
+	end
 
-    local ok, action = pcall(chooseAction)
-    if not ok then
-        outcome = "API request failed"
-        warn(action)
-        break
-    end
-    if action ~= "stop" and action ~= "walk" and action ~= "jump" then
-        outcome = "API returned an invalid action"
-        break
-    end
+	if reachedGoal then
+		outcome = "finished in " .. step .. " steps"
+		break
+	end
+	if height < -5 then
+		outcome = "fell"
+		break
+	end
+	if step == MAX_STEPS then
+		break
+	end
 
-    advance(action)
+	local ok, action = pcall(chooseAction)
+	if reachedGoal then
+		outcome = "finished in " .. step .. " steps"
+		break
+	end
+	if not ok then
+		outcome = "API request failed"
+		warn(action)
+		break
+	end
+	if action ~= "stop" and action ~= "walk" and action ~= "jump" then
+		outcome = "API returned an invalid action"
+		break
+	end
+
+	apply_action(action)
+	task.wait(STEP_SECONDS)
 end
 
+goalTouch:Disconnect()
+apply_action("stop")
 print("Obby NPC (" .. MODE .. "): " .. outcome)
