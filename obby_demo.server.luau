@@ -4,8 +4,8 @@ local MODE = "ppo" -- "ppo", "rule", or "random"
 local STEP_SECONDS = 0.1
 local MAX_STEPS = 1000
 
-local start = workspace:WaitForChild("Start")
-local goal = workspace:WaitForChild("Goal")
+local start = workspace:WaitForChild("ObbyPlatforms"):WaitForChild("Start")
+local goal =  workspace:WaitForChild("ObbyPlatforms"):WaitForChild("Goal")
 
 local function isPlatform(part)
 	return part:IsA("Part") and part.Shape == Enum.PartType.Block and part.Anchored
