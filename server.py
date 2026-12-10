@@ -26,7 +26,7 @@ class PolicyObservation(Observation):
 
 
 class Rewarding(BaseModel):
-    died: bool
+    outcome: str
 
 
 @app.post("/action")
@@ -61,8 +61,6 @@ def policy(observation: PolicyObservation) -> dict[str, Action]:
 
 
 @app.post("/reward")
-def reward(rewarding: Rewarding) -> bool:
-    if rewarding.died:
-        return False
-    else:
-        return True
+def reward(rewarding: Rewarding) -> str:
+    print(rewarding.outcome)
+    return rewarding.outcome

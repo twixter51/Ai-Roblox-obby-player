@@ -222,4 +222,16 @@ end
 
 goalTouch:Disconnect()
 apply_action("stop")
+if reachedGoal or outcome == "fell" then
+    local ok, err = pcall(function()
+        HttpService:PostAsync(
+            API_URL .. "/reward",
+            HttpService:JSONEncode({outcome = outcome}),
+            Enum.HttpContentType.ApplicationJson
+        )
+    end)
+    if not ok then
+        warn("Could not report playtest outcome:", err)
+    end
+end
 print("Obby NPC (" .. MODE .. "): " .. outcome)
