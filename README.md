@@ -48,7 +48,7 @@ Stop the playtest to reset. To compare controllers, change `MODE` at the top of 
 
 ### Use your own platforms
 
-Put two anchored, unrotated block Parts named `Start` and `Goal` directly in Workspace. Align them along X or Z with level tops. For the 5-stud test, leave 5 studs between their facing edges. Two 10-stud blocks need centers 15 studs apart. Use a start at least 9 studs long and a goal at least 8 studs long in the travel direction. The NPC spawns 8 studs before the edge when there is room.
+Put two anchored, unrotated block Parts named `Start` and `Goal` inside a folder named `ObbyPlatforms` directly under Workspace. Align them along X or Z with level tops. For the 5-stud test, leave 5 studs between their facing edges. Two 10-stud blocks need centers 15 studs apart. Use a start at least 9 studs long and a goal at least 8 studs long in the travel direction. The NPC spawns 8 studs before the edge when there is room.
 
 Intermediate plates can sit directly in Workspace or in a folder named `ObbyPlatforms`. They must be anchored, collidable, unrotated block parts with the same top height as `Start` and must cross the NPC's straight path. The script prints the number of detected gaps. For the five-plate layout, expect four gaps.
 

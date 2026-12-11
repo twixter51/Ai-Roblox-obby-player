@@ -1,11 +1,13 @@
 local HttpService = game:GetService("HttpService")
+
 local API_URL = "http://127.0.0.1:8000"
 local MODE = "ppo" -- "ppo", "rule", or "random"
 local STEP_SECONDS = 0.1
 local MAX_STEPS = 1000
 
-local start = workspace:WaitForChild("ObbyPlatforms"):WaitForChild("Start")
-local goal =  workspace:WaitForChild("ObbyPlatforms"):WaitForChild("Goal")
+local platformFolder = workspace:WaitForChild("ObbyPlatforms")
+local start = platformFolder:WaitForChild("Start")
+local goal = platformFolder:WaitForChild("Goal")
 
 local function isPlatform(part)
 	return part:IsA("Part") and part.Shape == Enum.PartType.Block and part.Anchored
@@ -55,10 +57,7 @@ local function addPlatforms(container)
 	end
 end
 addPlatforms(workspace)
-local platformFolder = workspace:FindFirstChild("ObbyPlatforms")
-if platformFolder then
-	addPlatforms(platformFolder)
-end
+addPlatforms(platformFolder)
 table.sort(spans, function(a, b)
 	return a.first < b.first
 end)
@@ -81,8 +80,6 @@ local course = Instance.new("Folder")
 course.Name = "OneGapDemo"
 course.Parent = workspace
 
-
-
 local marker = Instance.new("Part")
 marker.Name = "FinishLine"
 marker.Anchored = true
@@ -96,8 +93,7 @@ marker.CFrame = CFrame.lookAt(finishPosition, finishPosition + direction)
 marker.Color = Color3.fromRGB(255, 236, 118)
 marker.Parent = course
 
-
-local npc = game.Workspace:WaitForChild("npc"):Clone()
+local npc = workspace:WaitForChild("npc"):Clone()
 
 local humanoid = npc:WaitForChild("Humanoid")
 local root = npc:WaitForChild("HumanoidRootPart")
@@ -108,20 +104,26 @@ humanoid.JumpPower = 50
 local rootHeight = humanoid.HipHeight + root.Size.Y / 2
 local rootToPivot = root.CFrame:ToObjectSpace(npc:GetPivot())
 
-local function drawPosition(x, height)
-	local position = origin + direction * x + Vector3.yAxis * (rootHeight + height)
-	npc:PivotTo(CFrame.lookAt(position, position + direction) * rootToPivot)
-end
-
-local x, height, vx, vy = 0, 0, 0, 0
-local grounded = true
-drawPosition(x, height)
+local spawnPosition = origin + Vector3.yAxis * rootHeight
+npc:PivotTo(CFrame.lookAt(spawnPosition, spawnPosition + direction) * rootToPivot)
 npc.Parent = course
+
+local function readNpcState()
+	local displacement = root.Position - origin
+	local velocity = root.AssemblyLinearVelocity
+	return {
+		x = displacement:Dot(direction),
+		height = displacement.Y - rootHeight,
+		horizontalSpeed = velocity:Dot(direction),
+		verticalSpeed = velocity.Y,
+		grounded = humanoid.FloorMaterial ~= Enum.Material.Air,
+	}
+end
 
 local random = Random.new(42)
 local actions = {"stop", "walk", "jump"}
 local gapIndex = 1
-local function chooseAction()
+local function chooseAction(state)
 	if MODE == "random" then
 		return actions[random:NextInteger(1, #actions)]
 	end
@@ -135,14 +137,14 @@ local function chooseAction()
 		return "walk"
 	end
 	local observation = {
-		distance_to_edge = nextEdge - x,
-		grounded = grounded,
+		distance_to_edge = nextEdge - state.x,
+		grounded = state.grounded,
 	}
 	local route = "/action"
 	if MODE == "ppo" then
-		observation.height = height
-		observation.horizontal_speed = vx
-		observation.vertical_speed = vy
+		observation.height = state.height
+		observation.horizontal_speed = state.horizontalSpeed
+		observation.vertical_speed = state.verticalSpeed
 		observation.gap_width = gapWidth
 		route = "/policy"
 	end
@@ -153,13 +155,12 @@ local function chooseAction()
 	)
 	return HttpService:JSONDecode(response).action
 end
-local function apply_action(action)
+
+local function applyAction(action)
 	if action == "stop" then
 		humanoid:MoveTo(root.Position)
 		return
 	end
-
-
 	humanoid:MoveTo(root.Position + direction * 4)
 
 	if action == "jump" and humanoid.FloorMaterial ~= Enum.Material.Air then
@@ -172,20 +173,14 @@ goal.CanTouch = true
 local goalTouch = goal.Touched:Connect(function(hit)
 	if not reachedGoal and hit:IsDescendantOf(npc) then
 		reachedGoal = true
-		apply_action("stop")
+		applyAction("stop")
 	end
 end)
 
 local outcome = "timed out"
 for step = 0, MAX_STEPS do
-	local displacement = root.Position - origin
-	local velocity = root.AssemblyLinearVelocity
-	x = displacement:Dot(direction)
-	height = displacement.Y - rootHeight
-	vx = velocity:Dot(direction)
-	vy = velocity.Y
-	grounded = humanoid.FloorMaterial ~= Enum.Material.Air
-	while grounded and gaps[gapIndex] and x >= gaps[gapIndex].landing do
+	local state = readNpcState()
+	while state.grounded and gaps[gapIndex] and state.x >= gaps[gapIndex].landing do
 		gapIndex += 1
 	end
 
@@ -193,7 +188,7 @@ for step = 0, MAX_STEPS do
 		outcome = "finished in " .. step .. " steps"
 		break
 	end
-	if height < -5 then
+	if state.height < -5 then
 		outcome = "fell"
 		break
 	end
@@ -201,7 +196,7 @@ for step = 0, MAX_STEPS do
 		break
 	end
 
-	local ok, action = pcall(chooseAction)
+	local ok, action = pcall(chooseAction, state)
 	if reachedGoal then
 		outcome = "finished in " .. step .. " steps"
 		break
@@ -216,22 +211,22 @@ for step = 0, MAX_STEPS do
 		break
 	end
 
-	apply_action(action)
+	applyAction(action)
 	task.wait(STEP_SECONDS)
 end
 
 goalTouch:Disconnect()
-apply_action("stop")
+applyAction("stop")
 if reachedGoal or outcome == "fell" then
-    local ok, err = pcall(function()
-        HttpService:PostAsync(
-            API_URL .. "/reward",
-            HttpService:JSONEncode({outcome = outcome}),
-            Enum.HttpContentType.ApplicationJson
-        )
-    end)
-    if not ok then
-        warn("Could not report playtest outcome:", err)
-    end
+	local ok, err = pcall(function()
+		HttpService:PostAsync(
+			API_URL .. "/reward",
+			HttpService:JSONEncode({outcome = outcome}),
+			Enum.HttpContentType.ApplicationJson
+		)
+	end)
+	if not ok then
+		warn("Could not report playtest outcome:", err)
+	end
 end
 print("Obby NPC (" .. MODE .. "): " .. outcome)

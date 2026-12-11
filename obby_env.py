@@ -1,6 +1,7 @@
 """A straight side-view course with one or more configurable gaps."""
 
 import math
+
 import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
@@ -82,6 +83,26 @@ class ObbyEnv(gym.Env):
             self.vy = self.JUMP_SPEED
             self.grounded = False
 
+        self._advance_physics()
+
+        finished = self.grounded and self.x >= self.finish
+        fell = self.y < -5.0
+        terminated = finished or fell
+        truncated = self.steps >= self.MAX_STEPS and not terminated
+        previous_landed = self.landed_gaps
+        if self.grounded:
+            self.landed_gaps = sum(self.x >= landing for _, landing in self.gaps)
+        progress_reward = 4 * (self.landed_gaps - previous_landed) if self.gap_count > 1 else 0
+
+        if finished:
+            reward = 10.0
+        elif fell or truncated:
+            reward = -10.0
+        else:
+            reward = -0.01 + progress_reward - jump_penalty
+        return self._observation(), reward, terminated, truncated, {"is_success": finished}
+
+    def _advance_physics(self):
         # Substeps let us detect the platform crossing between decisions.
         dt = self.STEP_SECONDS / 10
         for _ in range(10):
@@ -96,13 +117,3 @@ class ObbyEnv(gym.Env):
             if previous_y >= 0 >= self.y and on_platform:
                 self.y = self.vy = 0.0
                 self.grounded = True
-
-        finished = self.grounded and self.x >= self.finish
-        fell = self.y < -5.0
-        terminated = finished or fell
-        truncated = self.steps >= self.MAX_STEPS and not terminated
-        landed = sum(self.x >= landing for _, landing in self.gaps) if self.grounded else self.landed_gaps
-        progress_reward = 4 * (landed - self.landed_gaps) if self.gap_count > 1 else 0
-        self.landed_gaps = landed
-        reward = 10.0 if finished else -10.0 if fell or truncated else -0.01 + progress_reward - jump_penalty
-        return self._observation(), reward, terminated, truncated, {"is_success": finished}
