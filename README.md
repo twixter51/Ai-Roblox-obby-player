@@ -12,6 +12,8 @@ From the folder containing this README, run in PowerShell:
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe evaluate.py --demo
+or
+python -m uvicorn server:app (Roblox)
 ```
 
 On macOS or Linux, use `.venv/bin/python` in place of `.\.venv\Scripts\python.exe`.

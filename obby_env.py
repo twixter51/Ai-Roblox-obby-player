@@ -28,6 +28,7 @@ class ObbyEnv(gym.Env):
         self.observation_space = spaces.Box(
             low=np.array([-20, -25, -12, -200, 0, 0], dtype=np.float32),
             high=np.array([10, 10, 12, 50, 1, 5], dtype=np.float32),
+            # distance to edge, height, horzontal velo, vertical velo, grounded, gap width(platform)
         )
 
     def set_gap_count(self, count):
